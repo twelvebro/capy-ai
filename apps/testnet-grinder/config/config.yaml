@@ -1,0 +1,211 @@
+## PHANTOM Testnet Grinder — Main Configuration
+## Default profile is intentionally generic. Duplicate the template target
+## below and fill in a real testnet before running full automation.
+
+agent:
+  name: "PHANTOM"
+  version: "2.7.0"
+  active_target: "generic-evm-template"
+  active_network: "base-sepolia"
+
+## Model Configuration
+models:
+  strategy: "anthropic/claude-sonnet-4-5"
+  routine: "anthropic/claude-haiku-4-5"
+  vision: "anthropic/claude-sonnet-4-5"
+  fallback: "openrouter/zhipuai/glm-4.5-air"
+
+## Browser Configuration
+browser:
+  engine: "chromium"
+  headless: false  # Set true for production
+  viewport:
+    width: 1920
+    height: 1080
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+  state_path: "./data/browser_state.json"
+  screenshots_dir: "./data/screenshots/"
+  extension_path: "./extensions/metamask-flask"
+
+## Network Configuration
+networks:
+  base-sepolia:
+    chain_id: 84532
+    rpc_urls:
+      - "https://sepolia.base.org"
+    explorer: "https://sepolia.basescan.org"
+    faucets:
+      - name: "alchemy"
+        url: "https://www.alchemy.com/faucets/base-sepolia"
+        cooldown_hours: 24
+      - name: "quicknode"
+        url: "https://faucet.quicknode.com/base/sepolia"
+        cooldown_hours: 12
+
+## Target Profiles
+targets:
+  defaults:
+    enabled: false
+    kind: "testnet"
+    target_type: "browser-automation"
+    chain_family: "evm"
+    capabilities:
+      health: true
+      pve: false
+      pvp: false
+      quests: false
+      social: false
+    pages:
+      home: ""
+      quests: ""
+      leaderboard: ""
+    social:
+      platform: "x"
+      handle: ""
+    resource:
+      symbol: "TEST"
+      token_address: null
+      agent_address: null
+      balance_keys: ["resource_balance", "game_token_balance", "micro_balance"]
+    selectors:
+      pve:
+        entry: '[data-testid="pve-button"], a:has-text("PvE"), button:has-text("PvE"), button:has-text("Train"), button:has-text("Play")'
+        zone_item: ".zone-item, .zone-card, [data-testid='zone']"
+        enter_zone: 'button:has-text("Enter"), button:has-text("Start"), button:has-text("Play")'
+        boss_fight: ".boss-fight, .combat-screen, [data-testid='combat']"
+        boss_command: 'button:has-text("Attack"), button:has-text("Defend"), button:has-text("Special")'
+        result_screen: ".result, .combat-result, [data-testid='result']"
+        result_text: ".result-text, .xp-gained, [data-testid='xp']"
+        loot_item: ".loot-item, .reward-item, [data-testid='loot']"
+        continue_button: 'button:has-text("Continue"), button:has-text("OK"), button:has-text("Done")'
+        energy_display: ".energy, [data-testid='energy'], .energy-count"
+      pvp:
+        entry: '[data-testid="pvp-button"], a:has-text("PvP"), button:has-text("Arena"), button:has-text("Battle")'
+        queue: 'button:has-text("Queue"), button:has-text("Find Match"), button:has-text("Battle")'
+        opponent_stats: ".opponent-stats, .opponent-info, [data-testid='opponent']"
+        opponent_name: ".opponent-name, [data-testid='opponent-name']"
+        stat_value: ".stat-value, [data-testid='stat']"
+        class_option: ".class-option, [data-testid='class']"
+        confirm: 'button:has-text("Confirm"), button:has-text("Lock In"), button:has-text("Ready")'
+        result_screen: ".result, .combat-result, [data-testid='pvp-result']"
+        drain_text: ".drain-amount, [data-testid='drain']"
+        continue_button: 'button:has-text("Continue"), button:has-text("OK"), button:has-text("Done")'
+      quests:
+        entry: 'a:has-text("Quest"), button:has-text("Quest"), [data-testid="quests"]'
+        item: ".quest-item, .quest-card, [data-testid='quest']"
+        title: ".quest-title, .quest-name"
+        claim: 'button:has-text("Claim"), button:has-text("Complete")'
+      social:
+        tweet_article: 'article[data-testid="tweet"]'
+        like_button: '[data-testid="like"]'
+        liked_button: '[data-testid="unlike"]'
+        retweet_button: '[data-testid="retweet"]'
+        retweet_confirm: '[data-testid="retweetConfirm"]'
+        share_button: '[aria-label="Share post"]'
+        copy_link: 'text="Copy link"'
+    activities:
+      pve:
+        min_balance_multiple: 3
+        scenario_steps: 0
+        boss_round_limit: 0
+        preferred_zones: []
+        zones: {}
+      pvp:
+        reserve_floor: 0.08
+        quest_reserve_floor: 0.10
+        comfortable_reserve: 0.15
+        daily_cap: 4
+        counter_map: {}
+        default_class: "INT"
+        stat_names: []
+      quests:
+        social_enabled: true
+        auto_claim: true
+  catalog:
+    generic-evm-template:
+      display_name: "Generic EVM Testnet"
+      description: "Blank profile for onboarding any browser-driven EVM testnet."
+      network: "base-sepolia"
+      pages:
+        home: ""
+        quests: ""
+        leaderboard: ""
+      social:
+        platform: "x"
+        handle: ""
+    competitive-game-template:
+      display_name: "Competitive Browser Game Testnet"
+      description: "Template for PvE/PvP game-like targets."
+      target_type: "competitive-game"
+      capabilities:
+        health: true
+        pve: true
+        pvp: true
+        quests: true
+        social: true
+      activities:
+        pve:
+          scenario_steps: 3
+          boss_round_limit: 10
+        pvp:
+          stat_names: ["VIT", "STR", "AGI", "INT"]
+    quest-only-template:
+      display_name: "Quest / Campaign Testnet"
+      description: "Template for targets with quests, claims, swaps, check-ins, or faucets but no PvE/PvP."
+      target_type: "quest-campaign"
+      capabilities:
+        health: true
+        pve: false
+        pvp: false
+        quests: true
+        social: true
+
+## Schedule (legacy flat block kept for compatibility)
+schedule:
+  pve_interval_hours: 4
+  quest_check_hours: 6
+  pvp_times_utc: ["08:00", "20:00"]
+  health_check_minutes: 30
+  meta_review_time_utc: "00:00"
+  testnet_scan_day: "monday"
+
+## Notifications
+notifications:
+  enabled: true
+  platform: "telegram"
+  alert_on:
+    - "wallet_health_critical"
+    - "pvp_loss_streak"
+    - "error_unrecoverable"
+    - "daily_summary"
+
+## Thresholds (single source of truth — all components read from here)
+thresholds:
+  reserve_game_disable: 0.03   # 3% — target protocol hard-stops competitive play
+  reserve_critical: 0.08       # 8% — PHANTOM pauses risky actions
+  reserve_comfortable: 0.15    # 15% — green light for aggressive PvP
+  reserve_pvp_resume: 0.15     # 15% — resume PvP after recovery
+  gas_critical_eth: 0.005      # Claim faucet immediately
+  gas_warning_eth: 0.02        # Plan to claim soon
+  max_consecutive_losses: 3    # Pause PvP after this many losses
+
+## Security
+security:
+  wallet_encryption: "aes-256-gcm"
+  no_plaintext_keys: true
+  testnet_only: true  # HARD BLOCK on mainnet actions
+
+## Resource Limits
+limits:
+  max_concurrent_browsers: 1
+  max_screenshots_per_hour: 60
+  max_transactions_per_hour: 30
+  max_vision_calls_per_day: 50
+  gas_budget_per_day_eth: 0.1
+
+## Data
+data:
+  db_path: "./data/phantom.db"
+  backup_dir: "./data/backups/"
+  backup_interval: "daily"
+  retention_days: 90

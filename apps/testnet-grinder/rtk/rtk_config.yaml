@@ -1,0 +1,68 @@
+## RTK Context Pipeline for PHANTOM Testnet Grinder
+## Compresses knowledge-base into focused context for each decision type
+
+stages:
+  recon:
+    budget_tokens: 1200
+    purpose: "What game? What state? What's available?"
+    sources:
+      - knowledge-base/games/{game}/overview.md
+      - knowledge-base/networks/{network}.md
+    sections:
+      - "Current Status"
+      - "Quest System"
+      - "Key URLs"
+
+  tactical:
+    budget_tokens: 2500
+    purpose: "What's the optimal action right now?"
+    sources:
+      - knowledge-base/games/{game}/combat-system.md
+      - knowledge-base/games/{game}/archetypes.md
+      - knowledge-base/strategies/counter-play.md
+      - knowledge-base/strategies/risk-assessment.md
+    sections:
+      - "Counter Loop"
+      - "Class Selection Strategy"
+      - "When to PvP"
+      - "Risk Tiers"
+
+  execution:
+    budget_tokens: 1500
+    purpose: "How to physically execute this action in the UI?"
+    sources:
+      - knowledge-base/games/{game}/ui-map.md
+      - knowledge-base/patterns/wallet-connect.md
+      - knowledge-base/patterns/transaction-flow.md
+      - knowledge-base/patterns/ui-interaction.md
+    sections:
+      - "Interaction Flows"
+      - "Selectors"
+      - "Transaction Lifecycle"
+
+  review:
+    budget_tokens: 800
+    purpose: "Did it work? What to learn?"
+    sources:
+      - knowledge-base/strategies/reward-maximization.md
+      - knowledge-base/games/{game}/meta-analysis.md
+    sections:
+      - "XP Optimization"
+      - "Meta Insights"
+      - "Compound Effects"
+
+## Variables
+variables:
+  game: "generic-target"   # Fill from the active target profile at runtime
+  network: "base-sepolia" # Current network
+
+## Deduplication
+dedup:
+  enabled: true
+  strategy: "section_hash"  # Don't repeat same section across stages
+
+## Output format
+output:
+  format: markdown
+  include_source_reference: true
+  max_total_tokens: 6000

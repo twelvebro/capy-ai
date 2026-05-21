@@ -1,0 +1,31 @@
+[Unit]
+Description=PHANTOM Testnet Grinder Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=testnet
+Group=testnet
+WorkingDirectory=/home/testnet/phantom
+ExecStart=/home/testnet/phantom/.venv/bin/python /home/testnet/phantom/main.py
+Restart=on-failure
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=phantom
+
+# Environment
+Environment=PYTHONUNBUFFERED=1
+Environment=DISPLAY=:99
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+
+# Resource limits
+MemoryMax=2G
+CPUQuota=80%
+
+[Install]
+WantedBy=multi-user.target

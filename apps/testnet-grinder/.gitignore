@@ -1,0 +1,41 @@
+# Data (generated at runtime)
+data/*
+!data/.gitkeep
+*.db
+*.log
+
+# Wallet keystores — NEVER commit
+data/keystore*.json
+keystore*.json
+
+# Browser state (contains cookies, sessions)
+data/browser_state.json
+data/browser_profile/
+data/screenshots/
+data/backups/
+
+# Extensions (downloaded separately)
+extensions/
+
+# Environment secrets
+.env
+config/.env
+
+# Wiki (runtime-written logs)
+wiki/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp

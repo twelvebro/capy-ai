@@ -1,0 +1,27 @@
+## PHANTOM — Schedule Configuration
+## Follows Hermes Agents scheduler pattern
+
+cycles:
+  health:
+    interval_minutes: 30
+    description: "Wallet + gas + error rate check"
+
+  pve:
+    interval_hours: 4
+    description: "PvE grind (aligned with energy regen)"
+
+  quest:
+    interval_hours: 6
+    description: "Quest detection + claiming"
+
+  pvp:
+    times_utc: ["08:00", "20:00"]
+    description: "PvP arena matches"
+
+  social:
+    interval_hours: 8
+    description: "Twitter like/RT for social quests"
+
+  report:
+    daily_digest: "0 0 * * *"
+    description: "Midnight UTC daily summary"

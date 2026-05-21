@@ -1,0 +1,34 @@
+[project]
+name = "phantom-testnet-grinder"
+version = "2.7.0"
+description = "PHANTOM — Generic Autonomous Testnet Grinder Framework"
+requires-python = ">=3.10"
+dependencies = [
+    "playwright>=1.44.0",
+    "web3[async]>=6.0.0",
+    "eth-account>=0.11.0",
+    "httpx>=0.27.0",
+    "apscheduler>=3.10.0",
+    "pydantic>=2.7.0",
+    "pyyaml>=6.0",
+    "python-dotenv>=1.0.0",
+    "aiosqlite>=0.20.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.5.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

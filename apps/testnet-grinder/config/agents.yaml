@@ -1,0 +1,53 @@
+## PHANTOM — Agent → Model Assignment
+##
+## v2: Provider-prefixed model IDs. The provider portion before the
+## first "/" decides the API client. Legacy "kr/..." IDs route through
+## OpenCode Go for backwards compatibility.
+##
+## Supported provider prefixes:
+##   anthropic/   openai/   openrouter/   groq/   deepseek/   moonshot/
+##   opencode/    (also: bare kr/ legacy alias)
+
+models:
+  sonnet:
+    id: "anthropic/claude-sonnet-4-5"
+    limits:
+      per_month: 5000
+  haiku:
+    id: "anthropic/claude-haiku-4-5"
+    limits:
+      per_month: 20000
+  glm:
+    id: "openrouter/zhipuai/glm-4.5-air"
+    limits:
+      per_month: 10000
+
+  ## Legacy OpenCode Go entries — keep working without code changes.
+  legacy_sonnet:
+    id: "kr/claude-sonnet-4.6"
+    limits:
+      per_month: 5000
+  legacy_haiku:
+    id: "kr/claude-haiku-4.5"
+    limits:
+      per_month: 20000
+
+agents:
+  orchestrator:
+    model: sonnet
+    fallback: [haiku, glm]
+  grinder:
+    model: haiku
+    fallback: [glm, legacy_haiku]
+  fighter:
+    model: sonnet        # Strategy decisions need stronger model
+    fallback: [haiku, legacy_sonnet]
+  quester:
+    model: haiku
+    fallback: [glm]
+  watcher:
+    model: haiku
+    fallback: [glm]
+  socializer:
+    model: haiku
+    fallback: [glm]
