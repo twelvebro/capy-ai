@@ -1,3 +1,85 @@
+## v2.8.0 — audit hardening + SUPERAGENT hooks (2026-05-21)
+
+Broad audit pass on the v2.7 source. Twelve real bugs fixed (memory day
+boundary, watcher reserve false-alarm, browser headless override, RPC
+URL deduplication, model router fallback typo crash, mid-function
+asyncio import, fragile keyword-extracted system prompt, etc.), thirteen
+design improvements applied, and three new Telegram commands wired up.
+Full AUDIT.md addendum lives alongside this file.
+
+### Added
+- weekly `SelfAudit` cycle registered in the scheduler (default
+  `30 0 * * 1` UTC, overridable via `cycles.audit.cron`)
+- `/audit`, `/debug`, `/jobs`, `/social` Telegram commands surfacing the
+  x1 audit, x3 debug payload, scheduler view, and on-demand social
+  cycle
+- `BrowserHarness` stealth script now also masks navigator.plugins,
+  navigator.languages, WebGL vendor/renderer, and the
+  permissions.query API
+- target profiles for `governance` and `infrastructure` flavours so
+  non-GameFi onboarding has a starting template
+- `agents/phantom/MEMORY.md` realigned with the actual SQLite schema
+  (the old document described tables and columns that didn't exist in
+  code)
+- 15 new unit tests covering day boundaries, the watcher reserve
+  skip-when-supply-zero behaviour, ModelRouter fallback filtering, the
+  audit cycle registration, and the new orchestrator command surface
+
+### Changed
+- `MemoryBackend.get_matches_today` / `get_quests_today` now use an
+  explicit half-open UTC interval `[start, start + 1d)` instead of
+  lexicographic date-string comparison
+- `BrowserHarness` honours `browser.headless` whenever no extension is
+  configured, logs an explicit override when an extension forces headed
+  mode, and accepts a per-target browser override dict
+- `ModelRouter` silently drops unknown fallback keys (no more KeyError
+  on a typo) and catches `LLMError` instead of the broader
+  `RuntimeError`
+- `WatcherAgent` skips the reserve threshold check entirely when
+  `total_supply == 0` or `token_balance == 0`, so a fresh wallet on a
+  not-yet-minted target stops spamming 🚨 alerts
+- `GrinderAgent` / `FighterAgent` / `QuesterAgent` / `SocializerAgent`
+  guard every selector lookup, screenshot the failure point, and return
+  a structured `notes` line instead of silently hanging on a missing UI
+  element
+- `setup_wallet.py` prompts for a real password in `--legacy-plaintext`
+  mode (the old behaviour generated a random `secrets.token_urlsafe`
+  that the operator could never remember) and `chmod 0600`'s the
+  resulting `.env`
+- `scripts/install_metamask.sh` is now idempotent, accepts
+  `METAMASK_DOWNLOAD_URL` / `METAMASK_VERSION` env overrides, falls
+  back to a cached `/tmp/metamask.zip`, flattens nested archives, and
+  verifies `manifest.json` before exiting success
+- `scripts/deploy.sh` and `scripts/setup_ssh_pubkey.sh` no longer hard
+  code `testnet@192.168.1.9`; both refuse to run with placeholder
+  hostnames
+- `BaseAgent.load_system_prompt` returns the agent's `AGENT.md` verbatim
+  (capped at 4 KB) instead of the fragile keyword-filtered excerpt
+- Telegram interface lifts the mid-function `import asyncio` to module
+  scope, tracks the poll task for clean shutdown, and warns loudly when
+  `TELEGRAM_CHAT_ID` is missing (every incoming message would otherwise
+  be silently rejected)
+- `pyproject.toml` / `requirements.txt` drop the dead `web3[async]`
+  extra; web3 7+ ships async support natively
+- `config/config.yaml` corrects the `security.wallet_encryption` claim
+  from the inaccurate `aes-256-gcm` to the actually-shipped
+  `web3-secret-storage-v3` (aes-128-ctr + scrypt)
+
+### Fixed
+- false CRITICAL reserve alert when onboarding a wallet against a token
+  with zero supply or zero holder balance
+- silent no-op when `result_screen` / `boss_fight` selectors fail to
+  appear (now returns explicit `notes`, screenshots the failure)
+- `ModelRouter.chat` raising `BudgetExhausted` with `last_error=None`
+  when every chain entry was a typo
+- `BrowserHarness` ignoring `browser.headless` (now respects it unless
+  an extension is loaded, with a loud log line when overridden)
+- hermes-skills SKILL.md docs referencing zone names from an old
+  single-project case study (now target-agnostic with explicit
+  placeholder shape)
+- `MEMORY.md` describing tables and columns the SQLite backend never
+  created
+
 ## v2.7.0 — broad-spectrum R&D methodology archetypes (2026-05-21)
 
 ### Added

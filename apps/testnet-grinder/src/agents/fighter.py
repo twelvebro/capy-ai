@@ -1,4 +1,8 @@
-"""FighterAgent — PvP arena runner. Strategy-driven."""
+"""FighterAgent — PvP arena runner. Strategy-driven.
+
+v2.8 — defensive guards on every UI hop, safer empty-selector handling,
+and clearer notes when the active target profile is missing PvP wiring.
+"""
 
 from __future__ import annotations
 
@@ -31,6 +35,15 @@ class FighterAgent(BaseAgent):
         if not home_url:
             return {"notes": "Active target has no home URL configured"}
 
+        entry_selector = get_target_selector(target, "pvp", "entry")
+        queue_selector = get_target_selector(target, "pvp", "queue")
+        opponent_selector = get_target_selector(target, "pvp", "opponent_stats")
+        confirm_selector = get_target_selector(target, "pvp", "confirm")
+        result_selector = get_target_selector(target, "pvp", "result_screen")
+        continue_selector = get_target_selector(target, "pvp", "continue_button")
+        if not all([entry_selector, queue_selector, opponent_selector, result_selector]):
+            return {"notes": "PvP selectors are not fully configured for the active target"}
+
         # Check if strategy allows PvP
         wallet_state = await self.memory.get_latest_wallet_state() or {}
         losses = await self.memory.get_consecutive_losses()
@@ -51,11 +64,13 @@ class FighterAgent(BaseAgent):
         await self.browser.navigate(home_url)
         await asyncio.sleep(2)
 
-        if not await self.browser.safe_click(get_target_selector(target, "pvp", "entry")):
+        if not await self.browser.safe_click(entry_selector):
+            await self.browser.screenshot("pvp_entry_missing")
             return {"notes": "PvP button not found"}
         await asyncio.sleep(2)
 
-        if not await self.browser.safe_click(get_target_selector(target, "pvp", "queue")):
+        if not await self.browser.safe_click(queue_selector):
+            await self.browser.screenshot("pvp_queue_missing")
             return {"notes": "Queue button not found"}
         await asyncio.sleep(3)
 
@@ -64,30 +79,31 @@ class FighterAgent(BaseAgent):
         await asyncio.sleep(3)
 
         # Wait for opponent
-        found = await self.browser.wait_for_selector(
-            get_target_selector(target, "pvp", "opponent_stats"),
-            timeout=60000,
-        )
+        found = await self.browser.wait_for_selector(opponent_selector, timeout=60000)
         if not found:
+            await self.browser.screenshot("pvp_no_opponent")
             return {"notes": "No opponent found"}
 
         # Read opponent stats
-        opponent = await self._read_opponent()
+        opponent = await self._read_opponent(target)
         best_class = self.strategy.select_combat_class(opponent)
         self.log.info("Counter-pick: %s vs %s", best_class, opponent.get("highest_stat"))
 
         # Select class + confirm
-        for variant in [best_class, best_class.upper(), best_class.lower()]:
-            if await self.browser.safe_click(f'*:has-text("{variant}")', timeout=2000):
-                break
-        await self.browser.safe_click(get_target_selector(target, "pvp", "confirm"))
+        if best_class:
+            for variant in [best_class, best_class.upper(), best_class.lower()]:
+                if await self.browser.safe_click(f'*:has-text("{variant}")', timeout=2000):
+                    break
+        if confirm_selector:
+            await self.browser.safe_click(confirm_selector)
         await asyncio.sleep(5)
 
         # Wait for result
-        await self.browser.wait_for_selector(
-            get_target_selector(target, "pvp", "result_screen"),
-            timeout=120000,
-        )
+        result_el = await self.browser.wait_for_selector(result_selector, timeout=120000)
+        if result_el is None:
+            await self.browser.screenshot("pvp_result_missing")
+            return {"notes": "PvP result screen never appeared"}
+
         await asyncio.sleep(2)
         await self.browser.screenshot("pvp_result")
 
@@ -105,9 +121,13 @@ class FighterAgent(BaseAgent):
         if drain_text:
             nums = re.findall(r"[\d.]+", drain_text)
             if nums:
-                drain = float(nums[0])
+                try:
+                    drain = float(nums[0])
+                except ValueError:
+                    drain = 0.0
 
-        await self.browser.safe_click(get_target_selector(target, "pvp", "continue_button"))
+        if continue_selector:
+            await self.browser.safe_click(continue_selector)
 
         # Record
         await self.memory.record_match(
@@ -119,8 +139,8 @@ class FighterAgent(BaseAgent):
 
         return {"notes": f"PvP: {result}, class={best_class}, drain={drain}"}
 
-    async def _read_opponent(self) -> dict:
-        target = get_active_target_config()
+    async def _read_opponent(self, target: dict[str, Any] | None = None) -> dict:
+        target = target or get_active_target_config()
         stat_names = get_target_stat_names(target)
         default_class = self.strategy.select_combat_class({})
         opponent = {"name": "unknown", "highest_stat": default_class, "stats": {}}
@@ -128,16 +148,19 @@ class FighterAgent(BaseAgent):
         if name:
             opponent["name"] = name.strip()
 
-        stat_els = await self.browser.page.query_selector_all(
-            get_target_selector(target, "pvp", "stat_value")
-        )
-        for i, el in enumerate(stat_els[: len(stat_names)]):
-            text = await el.text_content()
-            if text and i < len(stat_names):
-                try:
-                    opponent["stats"][stat_names[i]] = int(text.strip())
-                except ValueError:
-                    pass
+        stat_selector = get_target_selector(target, "pvp", "stat_value")
+        if stat_selector and stat_names:
+            try:
+                stat_els = await self.browser.page.query_selector_all(stat_selector)
+            except Exception:
+                stat_els = []
+            for i, el in enumerate(stat_els[: len(stat_names)]):
+                text = await el.text_content()
+                if text and i < len(stat_names):
+                    try:
+                        opponent["stats"][stat_names[i]] = int(text.strip())
+                    except ValueError:
+                        pass
 
         if opponent["stats"]:
             opponent["highest_stat"] = max(opponent["stats"], key=opponent["stats"].get)
@@ -146,6 +169,8 @@ class FighterAgent(BaseAgent):
         return opponent
 
     async def _handle_metamask_if_present(self):
+        if not self.wallet_manager:
+            return
         for page in self.browser.context.pages:
             if "chrome-extension://" in page.url and "notification" in page.url:
                 await self.wallet_manager.approve_transaction()

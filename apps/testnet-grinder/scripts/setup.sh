@@ -1,12 +1,17 @@
 #!/bin/bash
 # PHANTOM Testnet Grinder — Server Setup
+#
 # Run: bash scripts/setup.sh
-# Target: testnet@192.168.1.9 (Ubuntu)
+#
+# Targets the LOCAL machine. The SSH host is decoupled from this script —
+# `scripts/deploy.sh` handles the remote sync via PHANTOM_SSH_HOST.
 
-set -e
+set -euo pipefail
+
+PHANTOM_DEFAULT_SSH_HOST="${PHANTOM_DEFAULT_SSH_HOST:-testnet@example.host}"
 
 echo "=== PHANTOM Server Setup ==="
-echo "[1/7] Updating system..."
+echo "[1/7] Updating apt index..."
 sudo apt-get update -qq
 
 echo "[2/7] Installing system dependencies..."
@@ -21,6 +26,7 @@ sudo apt-get install -y -qq \
 echo "[3/7] Creating Python virtual environment..."
 cd "$(dirname "$0")/.."
 python3 -m venv .venv
+# shellcheck disable=SC1091
 source .venv/bin/activate
 
 echo "[4/7] Installing Python dependencies..."
@@ -32,22 +38,33 @@ playwright install chromium
 playwright install-deps chromium
 
 echo "[6/7] Creating data directories..."
-mkdir -p data/screenshots data/backups extensions
+mkdir -p data/screenshots data/backups extensions wiki
 
 echo "[7/7] Setting up systemd service..."
-sudo cp systemd/phantom.service /etc/systemd/system/
-sudo systemctl daemon-reload
+if [ -d /etc/systemd/system ]; then
+    sudo cp systemd/phantom.service /etc/systemd/system/
+    sudo systemctl daemon-reload
+else
+    echo "    Skipping (no /etc/systemd/system on this host)."
+fi
 
-echo ""
-echo "=== Setup Complete ==="
-echo ""
-echo "Next steps:"
-echo "  1. cp config/.env.example config/.env"
-echo "  2. nano config/.env  (fill in secrets)"
-echo "  3. bash scripts/install_metamask.sh"
-echo "  4. python setup_wallet.py  (or fill wallet manually)"
-echo "  5. sudo systemctl start phantom"
-echo ""
-echo "Optional: VNC access for debugging"
-echo "  x11vnc -display :99 -rfbport 5900 -passwd phantom &"
-echo "  Connect VNC client to 192.168.1.9:5900"
+cat <<EOF
+
+=== Setup Complete ===
+
+Next steps:
+  1. cp config/.env.example config/.env
+  2. nano config/.env  (fill in secrets — at minimum a WALLET_PASSWORD)
+  3. bash scripts/install_metamask.sh
+  4. python setup_wallet.py  (or pass --import-from stdin to import existing key)
+  5. sudo systemctl start phantom
+
+Deploy to remote host:
+  PHANTOM_SSH_HOST="${PHANTOM_DEFAULT_SSH_HOST}" \\
+  PHANTOM_REMOTE_DIR="/home/testnet/phantom" \\
+  bash scripts/deploy.sh
+
+Optional: VNC access for debugging
+  x11vnc -display :99 -rfbport 5900 -passwd phantom &
+  Connect VNC client to <server-ip>:5900
+EOF

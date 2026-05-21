@@ -1,4 +1,8 @@
-"""QuesterAgent — Quest detection, routing, and claiming."""
+"""QuesterAgent — Quest detection, routing, and claiming.
+
+v2.8 — explicit selector guards plus error logging on claim failures so
+the cycle no longer silently swallows broken claim attempts.
+"""
 
 from __future__ import annotations
 
@@ -33,36 +37,48 @@ class QuesterAgent(BaseAgent):
         await self.browser.navigate(quests_url)
         await asyncio.sleep(2)
 
-        if not await self.browser.safe_click(get_target_selector(target, "quests", "entry")):
+        entry_selector = get_target_selector(target, "quests", "entry")
+        if entry_selector and not await self.browser.safe_click(entry_selector):
             return {"notes": "Quests button not found"}
         await asyncio.sleep(2)
 
         await self.browser.screenshot("quests_overview")
 
         # Parse quest list
-        quests = await self._read_quests()
+        quests = await self._read_quests(target)
         self.log.info("Found %d quests", len(quests))
 
-        claimed = []
+        claimed: list[str] = []
         for q in self._prioritize(quests):
             if q["status"] == "claimable":
-                if await self._claim(q):
+                if await self._claim(target, q):
                     claimed.append(q["title"])
                     await self.memory.record_quest("daily", q["title"], "claimed")
                     self._actions += 1
 
         return {"notes": f"Claimed {len(claimed)} quests: {claimed}"}
 
-    async def _read_quests(self) -> list:
-        target = get_active_target_config()
-        quests = []
-        items = await self.browser.page.query_selector_all(get_target_selector(target, "quests", "item"))
-        for item in items:
-            quest = {"title": "", "status": "unknown", "type": "unknown", "element": item}
+    async def _read_quests(self, target: dict[str, Any]) -> list:
+        quests: list[dict[str, Any]] = []
+        item_selector = get_target_selector(target, "quests", "item")
+        if not item_selector:
+            return quests
+        try:
+            items = await self.browser.page.query_selector_all(item_selector)
+        except Exception as exc:  # noqa: BLE001
+            self.log.warning("Quest list query failed: %s", exc)
+            return quests
 
-            title_el = await item.query_selector(get_target_selector(target, "quests", "title"))
-            if title_el:
-                quest["title"] = (await title_el.text_content() or "").strip()
+        title_selector = get_target_selector(target, "quests", "title")
+        for item in items:
+            quest: dict[str, Any] = {
+                "title": "", "status": "unknown", "type": "unknown", "element": item,
+            }
+
+            if title_selector:
+                title_el = await item.query_selector(title_selector)
+                if title_el:
+                    quest["title"] = (await title_el.text_content() or "").strip()
 
             text = (await item.text_content() or "").lower()
             if "claim" in text or "ready" in text:
@@ -89,16 +105,23 @@ class QuesterAgent(BaseAgent):
         priority = {"claimable": 0, "incomplete": 1, "completed": 2, "unknown": 3}
         return sorted(quests, key=lambda q: priority.get(q["status"], 9))
 
-    async def _claim(self, quest: dict) -> bool:
-        target = get_active_target_config()
+    async def _claim(self, target: dict[str, Any], quest: dict) -> bool:
+        claim_selector = get_target_selector(target, "quests", "claim")
+        if not claim_selector:
+            return False
         try:
             el = quest.get("element")
-            if el:
-                btn = await el.query_selector(get_target_selector(target, "quests", "claim"))
-                if btn:
-                    await btn.click()
-                    await asyncio.sleep(2)
-                    return True
-        except Exception:
-            pass
+            if not el:
+                return False
+            btn = await el.query_selector(claim_selector)
+            if btn:
+                await btn.click()
+                await asyncio.sleep(2)
+                return True
+        except Exception as exc:  # noqa: BLE001
+            self.log.warning("Quest claim failed for %r: %s", quest.get("title"), exc)
+            try:
+                await self.memory.log_error("quest_claim", str(exc), context=quest.get("title"))
+            except Exception:
+                pass
         return False

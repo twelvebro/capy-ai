@@ -30,7 +30,7 @@ class BudgetTracker:
         self._calls[model_key].append(utc_now())
 
     def is_available(self, model_key: str, buffer_pct: float = 90.0) -> bool:
-        """Check if model has capacity."""
+        """Check if model has capacity (strictly below ``buffer_pct`` of monthly limit)."""
         calls = self._calls.get(model_key, [])
         limit = self._limits.get(model_key, {}).get("per_month", 999999)
         cutoff = utc_now() - timedelta(days=30)
@@ -69,7 +69,10 @@ class ModelRouter:
         agent_cfg = self._agents_config.get(agent.value, {})
         primary = agent_cfg.get("model", "haiku")
         fallbacks = agent_cfg.get("fallback", [])
-        return [primary] + fallbacks
+        chain = [primary] + list(fallbacks)
+        # Drop any keys that don't actually exist in the models config so
+        # ``_resolve_model_id`` never KeyErrors on a typo'd fallback.
+        return [key for key in chain if key in self._models_config]
 
     async def chat(
         self,
@@ -87,6 +90,11 @@ class ModelRouter:
         - upstream LLM errors (LLMError)
         """
         chain = self._get_model_chain(agent)
+        if not chain:
+            raise BudgetExhausted(
+                f"No valid models configured for {agent.value}: "
+                f"check `agents.{agent.value}.model` / fallback list in config/agents.yaml"
+            )
         last_error: Exception | None = None
 
         for model_key in chain:
@@ -109,7 +117,7 @@ class ModelRouter:
                     model_key, e,
                 )
                 continue
-            except (LLMError, RuntimeError) as e:
+            except LLMError as e:
                 last_error = e
                 log.warning("Model %s failed (%s); trying fallback", model_key, e)
                 continue

@@ -80,4 +80,4 @@ print(
     f"{len(result.failures)} failures, {len(result.errors)} errors"
 )
 
-print("\n=== PHANTOM v2.7.0 — Ready ===")
+print("\n=== PHANTOM v2.8.0 — Ready ===")

@@ -110,29 +110,23 @@ class BaseAgent(abc.ABC):
     def load_system_prompt(self) -> str:
         """Load the agent's AGENT.md as system prompt.
 
-        Looks for `agents/<name>/AGENT.md` under the project root. The
-        old code looked under `docs/agents/...` which never existed.
+        Looks under ``agents/<name>/AGENT.md`` first and falls back to the
+        phantom-wide ``agents/phantom/AGENT.md``. The old code looked under
+        ``docs/agents/...`` which never existed, and the keyword-extraction
+        filter that replaced it was fragile — the canonical AGENT.md is
+        already terse, so we return it verbatim (up to a sensible cap so
+        we don't blow the prompt budget).
         """
-        agent_dir = PROJECT_ROOT / "agents" / self.agent_name.value
-        agent_md = agent_dir / "AGENT.md"
-
+        max_chars = 4000
+        agent_md = PROJECT_ROOT / "agents" / self.agent_name.value / "AGENT.md"
         if agent_md.exists():
-            content = agent_md.read_text(encoding="utf-8")
-            lines = content.split("\n")
-            key_lines = []
-            for line in lines:
-                if any(kw in line.lower() for kw in [
-                    "mission", "role", "can decide", "must escalate",
-                    "never", "always", "output", "priority",
-                ]):
-                    key_lines.append(line.strip())
-            return " ".join(key_lines[:15])
+            return agent_md.read_text(encoding="utf-8")[:max_chars]
 
-        # Phantom-wide fallback: the orchestrator's AGENT.md applies
-        # to every agent if there's no per-agent override.
+        # Phantom-wide fallback: the orchestrator's AGENT.md applies to
+        # every agent when there is no per-agent override.
         phantom_md = PROJECT_ROOT / "agents" / "phantom" / "AGENT.md"
         if phantom_md.exists():
-            return phantom_md.read_text(encoding="utf-8")[:2000]
+            return phantom_md.read_text(encoding="utf-8")[:max_chars]
 
         return (
             f"You are the {self.agent_name.value} agent in the PHANTOM "
