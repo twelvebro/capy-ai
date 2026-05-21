@@ -1,3 +1,256 @@
+## Addendum — v2.8 audit hardening + SUPERAGENT hooks (2026-05-21)
+
+Full audit pass on the v2.7 source. The addendum below records every
+finding, the change applied, and where the proof lives. Tests grew from
+91 → 106; every existing test still passes.
+
+### TL;DR
+
+| Area | v2.7 state | v2.8 action |
+|------|-----------|-------------|
+| Memory day boundary | Lexicographic prefix on `YYYY-MM-DD` vs. ISO timestamp | Half-open UTC interval via `_utc_day_bounds`; tests guard yesterday & tomorrow |
+| Browser headless flag | YAML setting silently ignored — always `headless=False` | Honours `browser.headless` unless an extension is loaded; logs override explicitly |
+| Browser stealth | navigator.webdriver + window.chrome only | Adds navigator.plugins, languages, WebGL vendor/renderer, permissions.query stubs |
+| Watcher reserve alert | Triggered CRITICAL whenever supply == 0 (always, pre-mint) | Skips reserve threshold entirely when `total_supply == 0` or holder balance == 0 |
+| Agent UI flows | `wait_for_selector` could return None and the cycle kept going | Each agent now guards every selector and returns structured `notes` |
+| ModelRouter | Typo'd fallback key crashed with KeyError; caught generic RuntimeError | Filters chain to known keys; catches only `LLMError` |
+| Telegram interface | `import asyncio` mid-function; missing `/audit` / `/debug` / `/jobs` | Top-level import, lifecycle-safe poll task, four new commands |
+| MetaMask installer | Hard-coded third-party fork URL, not idempotent | Env-overridable URL, idempotent install, manifest verification |
+| Deploy scripts | Hard-coded `testnet@192.168.1.9` | `PHANTOM_SSH_HOST` / `PHANTOM_REMOTE_DIR`; refuses placeholders |
+| Wallet password (plaintext mode) | Random `secrets.token_urlsafe` written to .env (unrecoverable) | Prompts for a real password with confirmation |
+| `.env` permissions | World-readable on default umask | `chmod 0600` after every write |
+| Memory schema doc | Described tables/columns code never created | Realigned to the actual SQLite schema |
+| Hermes-skills docs | Referenced an old project's zone names | Target-agnostic with placeholder shape |
+| Security claim | `aes-256-gcm` (incorrect) | `web3-secret-storage-v3` (aes-128-ctr + scrypt) |
+| pyproject / requirements | `web3[async]>=6.0.0` (extra deprecated on 7.x) | `web3>=7.0.0` |
+| `load_system_prompt` | Keyword filter chopped real prompts to ~15 lines of fragments | Returns the verbatim AGENT.md, capped at 4 KB |
+
+### Findings (v2.7 → v2.8)
+
+#### F1 — Memory `_today` queries used lexicographic date prefix (HIGH)
+
+`MemoryBackend.get_matches_today` compared `timestamp` to the literal
+string `utc_now().strftime("%Y-%m-%d")`. Works *most* of the time because
+`"2026-05-21" < "2026-05-21T16:13:49+00:00"` is true lexicographically,
+but also returned tomorrow's matches whenever a future-dated row landed
+in the DB (clock skew, manual seed, time-travel test). The same trick
+leaked into `get_quests_today`.
+
+**Fix:** `_utc_day_bounds(now)` returns `[start_of_day, start_of_next_day)`
+as ISO-8601 strings. Both `_today` queries use a half-open interval.
+Guards: `tests/test_v28_changes.py::TestMemoryDayBoundary`
+(`test_yesterday_match_excluded_from_today` and
+`test_tomorrow_timestamp_excluded`).
+
+#### F2 — `BrowserHarness` ignored `browser.headless` (HIGH)
+
+The constructor read `browser.headless`, the `launch_persistent_context`
+call hard-coded `headless=False`. Result: ops thought they were running
+headless on production VPS, were actually opening a real browser
+requiring Xvfb either way. Plus the stealth script was only patching
+`navigator.webdriver` + `window.chrome.runtime`, which leaves obvious
+fingerprints (empty `plugins`, default WebGL vendor, `permissions.query`
+returning `prompt`).
+
+**Fix:** new `effective_headless` property + explicit override log when
+an extension forces headed mode, full stealth init script registered on
+the `BrowserContext` so it applies before first-party JS on every page.
+The extension path is checked for presence; missing extensions log a
+warning and the context launches without the
+`--disable-extensions-except=...` flags.
+
+#### F3 — `WatcherAgent` spammed CRITICAL alerts pre-mint (HIGH)
+
+`get_wallet_reserve_pct` returns `0.0` when `totalSupply == 0`, and the
+old logic interpreted that as "reserve below 3%" → fired the
+`🚨 Reserve` Telegram alert on every health cycle while the operator
+was still onboarding.
+
+**Fix:** WatcherAgent now reads balance and supply separately, skips the
+reserve check when either is zero, and only computes the ratio when both
+are positive. Three new tests:
+`tests/test_watcher_reserve.py::TestWatcherReserveSkip` cover the zero,
+low-reserve, and low-gas cases.
+
+#### F4 — Agents hung silently on missing UI (HIGH)
+
+Each of `grinder.py`, `fighter.py`, `quester.py`, `socializer.py` had
+paths where `wait_for_selector` returned `None` and the next call still
+tried to extract text from a non-existent element. The cycle would
+either raise deep inside Playwright or return a misleading `notes`
+string.
+
+**Fix:** every selector lookup now goes through `wait_for_selector`,
+`safe_click`, or `extract_text`, and the agent screenshots the failure
+before returning a structured `notes` value naming the missing
+selector. Empty / unconfigured selectors short-circuit to `False`
+instead of being passed to Playwright (which would otherwise interpret
+the empty string as a wildcard).
+
+#### F5 — `ModelRouter` chain typos crashed (MEDIUM)
+
+`_resolve_model_id(self._models_config[model_key]["id"])` raises
+`KeyError` if any fallback entry isn't a registered model. The old
+`except (LLMError, RuntimeError):` swallowed code bugs, which masked the
+actual problem.
+
+**Fix:** `_get_model_chain` filters out unknown keys; `chat()` now
+catches only `LLMError` and raises `BudgetExhausted` with the full
+chain echoed back. Test
+`tests/test_v28_changes.py::TestModelRouterChainFiltering` covers the
+filtered chain.
+
+#### F6 — Telegram poll task wasn't tracked (MEDIUM)
+
+`asyncio.create_task(self._poll_loop())` was created inside `start()`
+with no reference held. Shutdown didn't cancel it, so on hot-reload the
+old task would leak. Plus the mid-function `import asyncio` was just
+untidy.
+
+**Fix:** module-level `import asyncio`, the task is stored on the
+instance and cancelled in `stop()`. Operator-facing `/audit` /
+`/debug` / `/jobs` / `/social` commands added.
+
+#### F7 — Hard-coded SSH host in shell scripts (MEDIUM)
+
+`scripts/deploy.sh` rsync'd to `testnet@192.168.1.9` regardless of the
+operator. `scripts/setup_ssh_pubkey.sh` referenced the same IP in its
+guide text. Anyone copy-pasting the audit's defaults could write to the
+wrong box.
+
+**Fix:** both scripts read `PHANTOM_SSH_HOST` / `PHANTOM_REMOTE_DIR`
+and abort with an explicit error when the values still look like
+placeholders.
+
+#### F8 — `install_metamask.sh` used an unofficial fork (MEDIUM)
+
+The original script downloaded MetaMask from
+`nicokant/metamask-chrome-extension`, a third-party mirror. The URL
+hardcoded v12.4.1 with no fallback if the release moved or the mirror
+went offline.
+
+**Fix:** script defaults to the official `MetaMask/metamask-extension`
+GitHub release URL, accepts `METAMASK_DOWNLOAD_URL` /
+`METAMASK_VERSION` env overrides, reuses a cached `/tmp/metamask.zip`,
+flattens nested archives, and verifies `manifest.json` is present
+before declaring success. The script is now idempotent.
+
+#### F9 — Plaintext-mode wallet password was unrecoverable (MEDIUM)
+
+`setup_wallet.py --legacy-plaintext` wrote
+`WALLET_PASSWORD=secrets.token_urlsafe(16)` to `.env`. Operators had no
+way to know what that value was, so any future keystore migration
+required regenerating the wallet.
+
+**Fix:** plaintext mode now prompts the operator for a real password
+with confirmation, same input flow as keystore mode. Both modes also
+`chmod 0600` the `.env` after writing.
+
+#### F10 — `BaseAgent.load_system_prompt` keyword filter broke prompts (LOW)
+
+The v2.7 implementation grepped the agent markdown for lines matching
+`mission|role|never|always|...` and stitched the first 15 hits into a
+space-separated string. The actual AGENT.md is already terse — the
+filter discarded section headers and code blocks, leaving an
+incoherent half-sentence as the system prompt.
+
+**Fix:** return the `AGENT.md` verbatim (capped at 4 KB). The phantom
+fallback still applies when the per-agent override doesn't exist.
+
+#### F11 — `MEMORY.md` schema didn't match SQLite (MEDIUM doc-drift)
+
+The document claimed tables like `agent_state`, `match_history.game`,
+and `daily_reports.UNIQUE(game, report_date)`. None of those existed in
+`src/memory/sqlite.py`. Operators reading the doc would build queries
+that returned empty results.
+
+**Fix:** rewrote MEMORY.md to mirror `SCHEMA` exactly, called out the
+document as canonical only after-the-fact, and documented the
+day-boundary convention in F1.
+
+#### F12 — hermes-skills docs were single-target (MEDIUM doc-drift)
+
+`phantom-pve/SKILL.md` listed zone names from an old project. Anyone
+onboarding a different testnet would copy them verbatim and wonder why
+`select_zone` returned `airdrop`.
+
+**Fix:** rewrote the three hermes-skills to be target-agnostic, with
+placeholder YAML showing the per-target shape.
+
+#### F13 — Wallet encryption claim was wrong (LOW)
+
+`config/config.yaml.security.wallet_encryption` advertised
+`aes-256-gcm`. The codebase uses `eth_account.Account.encrypt`, which
+is Web3 Secret Storage v3 (aes-128-ctr + scrypt). Truth-in-docs matters
+for downstream security review.
+
+**Fix:** the field now reads `web3-secret-storage-v3`, with a SOUL.md
+callout explaining the cipher / KDF combo.
+
+#### F14 — `web3[async]` extra deprecated on web3 7.x (LOW)
+
+pip prints `WARNING: web3 7.16.0 does not provide the extra 'async'`
+on every install. Async support is now part of web3 core.
+
+**Fix:** dropped the `[async]` suffix from both `pyproject.toml` and
+`requirements.txt`.
+
+#### F15 — RPC URL list could double-launch the same client (LOW)
+
+`RpcClient.__init__` accepted `rpc_urls` without dedup. A config that
+listed the same endpoint twice would build two `AsyncWeb3` instances
+and the failover loop would visit the failing URL twice in a row.
+
+**Fix:** dedup while preserving order in `__init__`.
+
+#### F16 — Audit / debug protocols weren't reachable from Telegram (DESIGN)
+
+SelfAudit + debug payload existed in `src/strategy/audit.py` and
+`src/utils/debug.py` but had no operator entry point. The orchestrator
+never scheduled them either.
+
+**Fix:** scheduler now registers `audit_cycle` (weekly cron from
+`cycles.audit.cron`, default `30 0 * * 1`). Telegram exposes `/audit`
+and `/debug`. `PhantomOrchestrator.trigger_audit` returns the score and
+pings Telegram with the findings table when any exist.
+
+### Components NOT changed (intentional)
+
+- `StrategyEngine` decision logic — the v2.7 EV / counter-pick / zone
+  selection logic is correct given its inputs; the audit found no real
+  bug there.
+- `MetaAnalyzer` weekly review — same reasoning; report still saves a
+  JSON pattern.
+- LLM provider list / endpoints — the multi-provider client already
+  covers the seven major endpoints; adding Together AI / Google is
+  pure feature work.
+- Single-account architecture — multi-account farming, hardware-wallet
+  signing, and `selectors.yaml` extraction remain on the "open" list
+  from v2.1.
+
+### How to verify
+
+```bash
+cd apps/testnet-grinder
+pip install -r requirements.txt
+python verify_install.py            # 106 tests, 0 failures
+python -m unittest discover tests   # same suite explicitly
+```
+
+The verify script reports `=== PHANTOM v2.8.0 — Ready ===` when
+everything imports and the unit suite passes.
+
+### Threat model note (unchanged)
+
+PHANTOM still declares `security.testnet_only: true` and has no
+sign-and-send path outside Base Sepolia (chain id 84532). This audit
+did not add execution capabilities; it tightened resilience, anti-
+detection, and operator UX. Any future move to mainnet must revisit
+the threat model end-to-end — HSM signing, transaction simulation
+pre-sign, gas-cap enforcement, and a different secret-storage tier.
+
+---
+
 ## Addendum — v2.7 broad-spectrum interaction archetypes (2026-05-21)
 
 - R&D methodology analysis now covers governance, marketplace, infrastructure, identity/reputation, and other non-GameFi patterns explicitly.

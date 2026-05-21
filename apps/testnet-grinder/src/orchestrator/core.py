@@ -1,4 +1,14 @@
-"""PhantomOrchestrator — central coordinator for PHANTOM system."""
+"""PhantomOrchestrator — central coordinator for PHANTOM system.
+
+v2.8 changes:
+  * weekly auto-scheduled ``SelfAudit`` cycle (operator can also trigger
+    it on demand via Telegram ``/audit``)
+  * ``trigger_audit`` / ``trigger_debug_payload`` / ``trigger_social`` /
+    ``format_jobs`` exposed for the Telegram interface
+  * config-driven daily report cron (``cycles.report.daily_digest``) is
+    parsed once and passed to ``PhantomScheduler.register_daily_report``
+    (no behaviour change, but the orchestrator now owns the contract)
+"""
 
 from __future__ import annotations
 
@@ -8,6 +18,8 @@ from typing import Any
 from src.agents.base import BaseAgent
 from src.llm.model_router import ModelRouter
 from src.orchestrator.scheduler import PhantomScheduler
+from src.strategy.audit import SelfAudit
+from src.utils.debug import build_debug_payload, format_payload_for_alert
 from src.utils.logger import get_logger
 from src.utils.time import utc_now
 from src.utils.types import AgentName
@@ -25,6 +37,7 @@ class PhantomOrchestrator:
         self._running = False
         self._cycle_count = 0
         self._last_cycle_time: datetime | None = None
+        self._last_audit_score: float | None = None
 
         # Notifier set after agent registration
         self._notifier = None
@@ -57,6 +70,7 @@ class PhantomOrchestrator:
         if self.get_agent(AgentName.FIGHTER):
             self._scheduler.register_pvp_cycle(self.run_pvp_cycle)
         self._scheduler.register_daily_report(self.run_report_cycle)
+        self._scheduler.register_audit_cycle(self.run_audit_cycle)
 
         if self.get_agent(AgentName.SOCIALIZER):
             self._scheduler.register_social_cycle(self.run_social_cycle)
@@ -98,7 +112,7 @@ class PhantomOrchestrator:
     async def run_health_cycle(self) -> None:
         watcher = self.get_agent(AgentName.WATCHER)
         if watcher:
-            report = await watcher.run_cycle()
+            await watcher.run_cycle()
             self._cycle_count += 1
             self._last_cycle_time = utc_now()
 
@@ -149,7 +163,7 @@ class PhantomOrchestrator:
         pvp_w = sum(1 for m in today_matches if m.get("match_type") == "pvp" and m.get("result") == "win")
         pvp_l = sum(1 for m in today_matches if m.get("match_type") == "pvp" and m.get("result") == "loss")
         quests = len(await mem.get_quests_today())
-        total_xp = sum(m.get("xp_gained", 0) for m in today_matches)
+        total_xp = sum(m.get("xp_gained", 0) or 0 for m in today_matches)
 
         report_text = (
             f"📊 *PHANTOM Daily Report*\n"
@@ -165,23 +179,80 @@ class PhantomOrchestrator:
         await self._notifier.send(report_text)
         self._cycle_count += 1
 
+    async def run_audit_cycle(self) -> dict[str, Any]:
+        """Run x1 SelfAudit against the watcher's memory backend."""
+        watcher = self.get_agent(AgentName.WATCHER)
+        if not watcher or not watcher.memory:
+            log.warning("Audit skipped — watcher/memory not registered")
+            return {"score": None, "findings": []}
+
+        report = await SelfAudit(watcher.memory).run(hours=24)
+        self._last_audit_score = report.score
+        log.info("SelfAudit score=%.2f findings=%d", report.score, len(report.findings))
+
+        if self._notifier and report.findings:
+            summary_lines = [f"🧪 *PHANTOM SelfAudit* — score `{report.score:.2f}`"]
+            for f in report.findings[:6]:
+                summary_lines.append(f"• [{f.severity.upper()}] {f.title} — {f.detail}")
+            await self._notifier.send("\n".join(summary_lines))
+
+        return report.to_dict()
+
     # --- Operator Commands (called by TelegramInterface) ---
 
     async def trigger_pve(self) -> str:
+        if not self.get_agent(AgentName.GRINDER):
+            return "ℹ️ Grinder agent not registered (PvE disabled for active target)"
         await self.run_pve_cycle()
         return "✅ PvE cycle completed"
 
     async def trigger_pvp(self) -> str:
+        if not self.get_agent(AgentName.FIGHTER):
+            return "ℹ️ Fighter agent not registered (PvP disabled for active target)"
         await self.run_pvp_cycle()
         return "✅ PvP cycle completed"
 
     async def trigger_quest(self) -> str:
+        if not self.get_agent(AgentName.QUESTER):
+            return "ℹ️ Quester agent not registered (quests disabled for active target)"
         await self.run_quest_cycle()
         return "✅ Quest sweep completed"
+
+    async def trigger_social(self) -> str:
+        if not self.get_agent(AgentName.SOCIALIZER):
+            return "ℹ️ Socializer agent not registered (social disabled for active target)"
+        await self.run_social_cycle()
+        return "✅ Social cycle completed"
 
     async def trigger_report(self) -> str:
         await self.run_report_cycle()
         return "✅ Report sent"
+
+    async def trigger_audit(self) -> str:
+        result = await self.run_audit_cycle()
+        score = result.get("score")
+        if score is None:
+            return "ℹ️ Audit skipped — watcher/memory not registered"
+        return (
+            f"🧪 *SelfAudit complete* — score `{score:.2f}` "
+            f"({len(result.get('findings', []))} findings, see logs/Telegram alert)"
+        )
+
+    async def trigger_debug_payload(self) -> str:
+        watcher = self.get_agent(AgentName.WATCHER)
+        if not watcher or not watcher.memory:
+            return "ℹ️ Debug payload unavailable — watcher/memory not registered"
+        payload = await build_debug_payload(watcher.memory)
+        return format_payload_for_alert(payload)
+
+    def format_jobs(self) -> str:
+        jobs = self._scheduler.get_jobs_summary()
+        if not jobs:
+            return "ℹ️ No scheduled jobs"
+        lines = ["🗓 *PHANTOM Jobs*"]
+        for j in jobs:
+            lines.append(f"• `{j['id']}` → {j['next_run']}")
+        return "\n".join(lines)
 
     def pause(self) -> None:
         self._scheduler.pause()
@@ -194,6 +265,10 @@ class PhantomOrchestrator:
         paused = "⏸ PAUSED" if self._scheduler.is_paused else "▶️ RUNNING"
         budget = self._router.get_budget_summary()
         budget_lines = "\n".join(f"  {k}: {v}" for k, v in budget.items())
+        audit = (
+            f"\nLast audit score: {self._last_audit_score:.2f}"
+            if self._last_audit_score is not None else ""
+        )
 
         return (
             f"📊 *PHANTOM Status* {paused}\n"
@@ -201,6 +276,6 @@ class PhantomOrchestrator:
             f"Agents: {len(self._agents)}\n"
             f"Cycles: {self._cycle_count}\n"
             f"Last cycle: {self._last_cycle_time or 'never'}\n"
-            f"Jobs: {len(jobs)} scheduled\n\n"
+            f"Jobs: {len(jobs)} scheduled{audit}\n\n"
             f"*Budget:*\n{budget_lines}"
         )

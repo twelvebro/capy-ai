@@ -1,10 +1,16 @@
 ## PHANTOM Testnet Grinder — Main Configuration
-## Default profile is intentionally generic. Duplicate the template target
-## below and fill in a real testnet before running full automation.
+##
+## Default profile is intentionally generic. Duplicate the
+## `competitive-game-template` (PvE/PvP) or `quest-only-template`
+## (campaign-style) below, fill in URLs/selectors/resource metadata, set
+## `enabled: true`, then point `agent.active_target` at it.
+##
+## Validation runs before the browser starts (`ensure_valid_target_config`)
+## so a blank profile fails loudly instead of running as a silent no-op.
 
 agent:
   name: "PHANTOM"
-  version: "2.7.0"
+  version: "2.8.0"
   active_target: "generic-evm-template"
   active_network: "base-sepolia"
 
@@ -18,11 +24,13 @@ models:
 ## Browser Configuration
 browser:
   engine: "chromium"
-  headless: false  # Set true for production
+  headless: false  # Set true for production (overridden to false if an extension is loaded)
   viewport:
     width: 1920
     height: 1080
   user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+  locale: "en-US"
+  timezone: "Asia/Jakarta"
   state_path: "./data/browser_state.json"
   screenshots_dir: "./data/screenshots/"
   extension_path: "./extensions/metamask-flask"
@@ -135,7 +143,7 @@ targets:
         handle: ""
     competitive-game-template:
       display_name: "Competitive Browser Game Testnet"
-      description: "Template for PvE/PvP game-like targets."
+      description: "Template for PvE/PvP game-like targets. Fill in zones, counter_map, stat_names, and pages before enabling."
       target_type: "competitive-game"
       capabilities:
         health: true
@@ -149,6 +157,11 @@ targets:
           boss_round_limit: 10
         pvp:
           stat_names: ["VIT", "STR", "AGI", "INT"]
+          counter_map:
+            AGI: "INT"
+            STR: "AGI"
+            VIT: "STR"
+            INT: "VIT"
     quest-only-template:
       display_name: "Quest / Campaign Testnet"
       description: "Template for targets with quests, claims, swaps, check-ins, or faucets but no PvE/PvP."
@@ -159,6 +172,26 @@ targets:
         pvp: false
         quests: true
         social: true
+    governance-template:
+      display_name: "Governance / DAO Testnet"
+      description: "Template for delegate-vote / proposal / Snapshot-style targets."
+      target_type: "governance"
+      capabilities:
+        health: true
+        pve: false
+        pvp: false
+        quests: true
+        social: true
+    infrastructure-template:
+      display_name: "Infrastructure / Node / Proof Testnet"
+      description: "Template for deploy/prove/attest style targets where rewards depend on async settlement."
+      target_type: "infra-tooling"
+      capabilities:
+        health: true
+        pve: false
+        pvp: false
+        quests: true
+        social: false
 
 ## Schedule (legacy flat block kept for compatibility)
 schedule:
@@ -168,6 +201,7 @@ schedule:
   health_check_minutes: 30
   meta_review_time_utc: "00:00"
   testnet_scan_day: "monday"
+  audit_cron: "30 0 * * 1"          # Weekly SelfAudit (Mon 00:30 UTC)
 
 ## Notifications
 notifications:
@@ -178,6 +212,7 @@ notifications:
     - "pvp_loss_streak"
     - "error_unrecoverable"
     - "daily_summary"
+    - "audit_findings"
 
 ## Thresholds (single source of truth — all components read from here)
 thresholds:
@@ -190,10 +225,15 @@ thresholds:
   max_consecutive_losses: 3    # Pause PvP after this many losses
 
 ## Security
+##
+## Wallet encryption uses the Web3 Secret Storage v3 format
+## (eth-account `Account.encrypt`): aes-128-ctr cipher with scrypt KDF.
+## The previous SOUL.md claim of `aes-256-gcm` was inaccurate; v3 is what
+## actually ships and is industry-standard for at-rest key storage.
 security:
-  wallet_encryption: "aes-256-gcm"
+  wallet_encryption: "web3-secret-storage-v3"   # aes-128-ctr / scrypt (eth-account)
   no_plaintext_keys: true
-  testnet_only: true  # HARD BLOCK on mainnet actions
+  testnet_only: true                            # HARD BLOCK on mainnet actions
 
 ## Resource Limits
 limits:

@@ -4,8 +4,8 @@
 # Browser automation
 playwright>=1.44.0
 
-# Blockchain (async RPC support)
-web3[async]>=6.0.0
+# Blockchain (async support is built into web3 7.x)
+web3>=7.0.0
 eth-account>=0.11.0
 
 # LLM API (OpenAI-compatible)

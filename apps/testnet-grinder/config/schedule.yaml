@@ -1,5 +1,9 @@
 ## PHANTOM — Schedule Configuration
-## Follows Hermes Agents scheduler pattern
+## Follows Hermes Agents scheduler pattern.
+##
+## Each entry can be overridden per-target via
+## `targets.catalog.<id>.schedule.cycles.<name>`. The orchestrator merges
+## per-target overrides on top of these defaults.
 
 cycles:
   health:
@@ -20,8 +24,12 @@ cycles:
 
   social:
     interval_hours: 8
-    description: "Twitter like/RT for social quests"
+    description: "Social platform like/RT for social quests"
 
   report:
     daily_digest: "0 0 * * *"
     description: "Midnight UTC daily summary"
+
+  audit:
+    cron: "30 0 * * 1"
+    description: "Weekly x1 SelfAudit (Monday 00:30 UTC)"

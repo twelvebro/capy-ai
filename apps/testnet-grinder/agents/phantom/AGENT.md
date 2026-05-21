@@ -1,7 +1,7 @@
 ---
 name: PHANTOM
 framework: hermes-agent
-version: 2.2.0
+version: 2.8.0
 created: 2026-05-18
 updated: 2026-05-21
 ---
@@ -70,8 +70,12 @@ cycles:
     times: ["08:00", "20:00"]
   health_check:
     interval: "*/30 * * * *"
+  social:
+    interval: "0 */8 * * *"     # registered only when target enables `social`
   meta_review:
     interval: "0 0 * * *"
+  self_audit:
+    interval: "30 0 * * 1"      # weekly x1 SelfAudit (Monday 00:30 UTC)
   testnet_scan:
     interval: "0 12 * * 1"
 ```

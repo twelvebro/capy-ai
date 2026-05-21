@@ -61,21 +61,39 @@ class WatcherAgent(BaseAgent):
         resource_cfg = target.get("resource", {})
         token_addr = resource_cfg.get("token_address")
         if token_addr and wallet_addr:
-            token_balance = await self.rpc.get_token_balance(token_addr, wallet_addr)
-            reserve = await self.rpc.get_wallet_reserve_pct(token_addr, wallet_addr)
-            report.wallet.micro_balance = token_balance
-            report.wallet.reserve_pct = reserve
+            try:
+                token_balance = await self.rpc.get_token_balance(token_addr, wallet_addr)
+                total_supply = await self.rpc.get_total_supply(token_addr)
+            except Exception as exc:  # noqa: BLE001 — RPC failure should not crash the cycle
+                self.log.warning("Token reserve check skipped (%s)", exc)
+                token_balance = 0.0
+                total_supply = 0.0
 
-            critical = thresholds.get("reserve_critical", 0.08)
-            if reserve < 0.03:
-                report.status = HealthStatus.CRITICAL
-                report.wallet.reserve_healthy = False
-                report.alerts.append(f"Reserve {reserve:.1%} — PvP disabled by game")
-                await self._alert(f"🚨 Reserve {reserve:.1%}")
-            elif reserve < critical:
-                report.status = HealthStatus.WARNING
-                report.wallet.reserve_healthy = False
-                report.alerts.append(f"Reserve low: {reserve:.1%}")
+            report.wallet.micro_balance = token_balance
+
+            if total_supply > 0 and token_balance > 0:
+                reserve = token_balance / total_supply
+                report.wallet.reserve_pct = reserve
+
+                critical = thresholds.get("reserve_critical", 0.08)
+                if reserve < 0.03:
+                    report.status = HealthStatus.CRITICAL
+                    report.wallet.reserve_healthy = False
+                    report.alerts.append(f"Reserve {reserve:.1%} — PvP disabled by game")
+                    await self._alert(f"🚨 Reserve {reserve:.1%}")
+                elif reserve < critical:
+                    if report.status == HealthStatus.HEALTHY:
+                        report.status = HealthStatus.WARNING
+                    report.wallet.reserve_healthy = False
+                    report.alerts.append(f"Reserve low: {reserve:.1%}")
+            else:
+                # Supply or holder balance is zero — reserve % is undefined.
+                # Skip the threshold alert until the wallet actually holds the resource.
+                report.wallet.reserve_pct = 0.0
+                self.log.info(
+                    "Reserve check skipped (balance=%s, supply=%s)",
+                    token_balance, total_supply,
+                )
 
         # Error rate
         recent_errors = await self.memory.get_recent_errors(hours=1)

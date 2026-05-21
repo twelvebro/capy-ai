@@ -1,6 +1,12 @@
-# Data (generated at runtime)
+# Data (generated at runtime — only .gitkeep markers tracked)
 data/*
 !data/.gitkeep
+!data/screenshots/
+!data/backups/
+data/screenshots/*
+!data/screenshots/.gitkeep
+data/backups/*
+!data/backups/.gitkeep
 *.db
 *.log
 
@@ -11,18 +17,18 @@ keystore*.json
 # Browser state (contains cookies, sessions)
 data/browser_state.json
 data/browser_profile/
-data/screenshots/
-data/backups/
 
-# Extensions (downloaded separately)
-extensions/
+# Extensions (downloaded separately; only .gitkeep tracked)
+extensions/*
+!extensions/.gitkeep
+
+# Wiki (runtime-written logs — only .gitkeep tracked)
+wiki/*
+!wiki/.gitkeep
 
 # Environment secrets
 .env
 config/.env
-
-# Wiki (runtime-written logs)
-wiki/
 
 # Python
 __pycache__/
@@ -30,6 +36,7 @@ __pycache__/
 *.pyo
 .venv/
 venv/
+.pytest_cache/
 
 # OS
 .DS_Store

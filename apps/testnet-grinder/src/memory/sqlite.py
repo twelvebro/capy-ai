@@ -2,6 +2,10 @@
 
 Aliased as MemoryBackend for Hermes compatibility.
 This is the same proven Memory class, re-exported.
+
+v2.8: row-precise day boundaries (no lexicographic-prefix tricks),
+explicit datetime parsing helpers, schema kept identical for migration
+safety.
 """
 
 import aiosqlite
@@ -126,15 +130,21 @@ class MemoryBackend:
         return cursor.lastrowid
 
     async def get_matches_today(self, match_type: str = None) -> list:
-        today = utc_now().strftime("%Y-%m-%d")
+        """Return today's matches (UTC day boundary, half-open ``[start, end)``)."""
+        start, end = _utc_day_bounds(utc_now())
         if match_type:
             cursor = await self._db.execute(
-                "SELECT * FROM match_history WHERE timestamp >= ? AND match_type = ? ORDER BY timestamp",
-                (today, match_type),
+                """SELECT * FROM match_history
+                   WHERE timestamp >= ? AND timestamp < ? AND match_type = ?
+                   ORDER BY timestamp""",
+                (start, end, match_type),
             )
         else:
             cursor = await self._db.execute(
-                "SELECT * FROM match_history WHERE timestamp >= ? ORDER BY timestamp", (today,),
+                """SELECT * FROM match_history
+                   WHERE timestamp >= ? AND timestamp < ?
+                   ORDER BY timestamp""",
+                (start, end),
             )
         return [dict(row) for row in await cursor.fetchall()]
 
@@ -194,9 +204,13 @@ class MemoryBackend:
         await self._db.commit()
 
     async def get_quests_today(self) -> list:
-        today = utc_now().strftime("%Y-%m-%d")
+        """Return today's quest activity (UTC day boundary)."""
+        start, end = _utc_day_bounds(utc_now())
         cursor = await self._db.execute(
-            "SELECT * FROM quest_progress WHERE timestamp >= ? ORDER BY timestamp", (today,)
+            """SELECT * FROM quest_progress
+               WHERE timestamp >= ? AND timestamp < ?
+               ORDER BY timestamp""",
+            (start, end),
         )
         return [dict(row) for row in await cursor.fetchall()]
 
@@ -257,3 +271,18 @@ class MemoryBackend:
         if row:
             return datetime.fromisoformat(row["timestamp"])
         return None
+
+
+# --- Internal helpers -----------------------------------------------------
+
+def _utc_day_bounds(now: datetime) -> tuple[str, str]:
+    """Return ISO-formatted ``[start, end)`` UTC day boundaries for ``now``.
+
+    The half-open interval avoids lexicographic-prefix surprises (e.g.
+    ``"2026-05-22T00:00:00"`` would otherwise match a query keyed on the
+    string ``"2026-05-21"``).
+    """
+    day = now.date()
+    start = datetime(day.year, day.month, day.day, tzinfo=now.tzinfo).isoformat()
+    end = (datetime(day.year, day.month, day.day, tzinfo=now.tzinfo) + timedelta(days=1)).isoformat()
+    return start, end

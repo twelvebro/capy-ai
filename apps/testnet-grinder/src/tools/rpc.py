@@ -65,7 +65,13 @@ class RpcClient:
             or ["https://sepolia.base.org"]
         )
         self.network = selected_network
-        self._urls = list(urls)
+        # Deduplicate while preserving order so the same URL isn't tried twice.
+        seen: set[str] = set()
+        self._urls: list[str] = []
+        for url in urls:
+            if url and url not in seen:
+                seen.add(url)
+                self._urls.append(url)
         self._clients = [
             AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(u)) for u in self._urls
         ]
@@ -74,16 +80,24 @@ class RpcClient:
     # ---------- internal helpers ----------
 
     async def _call_with_failover(self, action_name: str, fn):
-        """Run `fn(w3)` over each RPC client until one returns. Raises
-        RpcError if all of them fail.
+        """Run ``fn(w3)`` over each RPC client until one returns.
+
+        Raises :class:`RpcError` if every URL fails. Logs the failing URL
+        plus the underlying exception type so operators can spot a single
+        bad endpoint vs a chain-wide outage.
         """
+        if not self._clients:
+            raise RpcError(f"{action_name}: no RPC URLs configured")
         last_exc: Exception | None = None
         for url, w3 in zip(self._urls, self._clients):
             try:
                 return await fn(w3)
             except Exception as e:  # noqa: BLE001 — propagate as RpcError
                 last_exc = e
-                log.warning("%s failed via %s: %s", action_name, url, e)
+                log.warning(
+                    "%s failed via %s (%s): %s",
+                    action_name, url, type(e).__name__, e,
+                )
         raise RpcError(f"{action_name}: all RPC URLs failed: {last_exc}")
 
     # ---------- public API ----------

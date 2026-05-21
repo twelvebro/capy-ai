@@ -67,9 +67,13 @@ class PhantomScheduler:
         log.info("Registered PvP at %s UTC", times)
 
     def register_daily_report(self, func: Callable[..., Coroutine]) -> None:
-        """Daily report at midnight UTC."""
+        """Daily report at midnight UTC (or operator-configured cron)."""
         cron = self._config.get("cycles", {}).get("report", {}).get("daily_digest", "0 0 * * *")
         parts = cron.split()
+        if len(parts) != 5:
+            log.warning("Invalid daily_digest cron %r — falling back to '0 0 * * *'", cron)
+            parts = ["0", "0", "*", "*", "*"]
+            cron = " ".join(parts)
         self._scheduler.add_job(
             func, CronTrigger(
                 minute=parts[0], hour=parts[1], day=parts[2],
@@ -79,6 +83,25 @@ class PhantomScheduler:
             replace_existing=True,
         )
         log.info("Registered daily report: %s", cron)
+
+    def register_audit_cycle(self, func: Callable[..., Coroutine]) -> None:
+        """Self-audit cycle (default: weekly Monday 00:30 UTC)."""
+        audit_cfg = self._config.get("cycles", {}).get("audit", {})
+        cron = audit_cfg.get("cron", "30 0 * * 1")
+        parts = cron.split()
+        if len(parts) != 5:
+            log.warning("Invalid audit cron %r — falling back to '30 0 * * 1'", cron)
+            parts = ["30", "0", "*", "*", "1"]
+            cron = " ".join(parts)
+        self._scheduler.add_job(
+            func, CronTrigger(
+                minute=parts[0], hour=parts[1], day=parts[2],
+                month=parts[3], day_of_week=parts[4],
+            ),
+            id="audit_cycle", name="Self-Audit",
+            replace_existing=True,
+        )
+        log.info("Registered audit cycle: %s", cron)
 
     def register_social_cycle(self, func: Callable[..., Coroutine]) -> None:
         """Social quests every 8 hours."""

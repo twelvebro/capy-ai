@@ -7,22 +7,23 @@ the only secret in `.env` is the password.
 
 Modes:
     python setup_wallet.py                       # Generate + encrypted keystore
-    python setup_wallet.py --import-key 0x...    # Import existing key
+    python setup_wallet.py --import-key 0x...    # Import existing key (visible in argv!)
     python setup_wallet.py --import-from stdin   # Read key from stdin (safer)
     python setup_wallet.py --show-address        # Show current wallet address
-    python setup_wallet.py --legacy-plaintext    # Old behavior: key in .env
+    python setup_wallet.py --legacy-plaintext    # Old behavior: key in .env (testnet-only)
 
 Safety:
 - Testnet wallets only — never use this for mainnet funds.
 - --import-key writes the key to the process argv → visible in `ps`.
   Prefer --import-from stdin for production.
+- `.env` is chmod 0600'd after every write so co-tenants on the same box
+  can't read the keystore password / private key.
 """
 
 from __future__ import annotations
 
 import getpass
 import os
-import secrets
 import sys
 from pathlib import Path
 
@@ -41,6 +42,7 @@ def generate_wallet() -> dict:
 
 
 def _write_env_vars(env_path: Path, vars_to_set: dict, *, force: bool) -> None:
+    """Merge ``vars_to_set`` into ``env_path`` and chmod 0600 the result."""
     existing = env_path.read_text() if env_path.exists() else ""
     if not force:
         for key in ("WALLET_PRIVATE_KEY", "WALLET_KEYSTORE_PATH"):
@@ -67,12 +69,25 @@ def _write_env_vars(env_path: Path, vars_to_set: dict, *, force: bool) -> None:
 
     env_path.parent.mkdir(parents=True, exist_ok=True)
     env_path.write_text("\n".join(new_lines) + "\n")
+    try:
+        os.chmod(env_path, 0o600)
+    except OSError:
+        pass
 
 
 def _prompt_password(label: str) -> str:
     pw = getpass.getpass(f"{label}: ")
     if not pw:
-        print("Empty password rejected.")
+        print("Empty password rejected.", file=sys.stderr)
+        sys.exit(2)
+    return pw
+
+
+def _prompt_password_pair(label: str) -> str:
+    pw = _prompt_password(label)
+    confirm = _prompt_password(f"Confirm {label.lower()}")
+    if pw != confirm:
+        print("Passwords do not match.", file=sys.stderr)
         sys.exit(2)
     return pw
 
@@ -100,7 +115,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--legacy-plaintext", action="store_true",
-        help="Skip keystore encryption; write WALLET_PRIVATE_KEY to .env.",
+        help="Skip keystore encryption; write WALLET_PRIVATE_KEY to .env (testnet-only!).",
     )
     parser.add_argument(
         "--force", action="store_true",
@@ -147,22 +162,25 @@ def main() -> None:
 
     # --- Persist ---
     if args.legacy_plaintext:
+        # Prompt for a real password rather than generating noise the
+        # operator can't remember; keystore mode still uses a different
+        # password but we share the same input flow for muscle-memory.
+        password = _prompt_password_pair(
+            "Choose .env protection password (used for future keystore upgrade)"
+        )
         vars_to_set = {
             "WALLET_ADDRESS": wallet["address"],
             "WALLET_PRIVATE_KEY": wallet["private_key"],
-            "WALLET_PASSWORD": secrets.token_urlsafe(16),
+            "WALLET_PASSWORD": password,
         }
         if wallet.get("mnemonic"):
             vars_to_set["WALLET_SEED_PHRASE"] = wallet["mnemonic"]
         _write_env_vars(env_path, vars_to_set, force=args.force)
         print(f"\n✅ Saved (plaintext mode) to {env_path}")
+        print("   ⚠️  Plaintext mode is testnet-only. Re-run without `--legacy-plaintext` to upgrade.")
     else:
         # Encrypted keystore (recommended)
-        password = _prompt_password("Choose keystore password")
-        confirm = _prompt_password("Confirm keystore password")
-        if password != confirm:
-            print("Passwords do not match.", file=sys.stderr)
-            sys.exit(2)
+        password = _prompt_password_pair("Choose keystore password")
 
         sys.path.insert(0, str(Path(__file__).parent))
         from src.utils.wallet_security import write_keystore
